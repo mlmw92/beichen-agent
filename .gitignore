@@ -1,0 +1,16 @@
+# 构建产物
+/bin/
+/dist/
+
+# 运行时 / 测试产生的临时文件
+*.out
+*.err
+agent.log
+agent.test.yaml
+
+# OS
+Thumbs.db
+.DS_Store
+
+# 本地 go build 直接产物（未指定 -o 时落在仓库根的 *.exe）
+*.exe
