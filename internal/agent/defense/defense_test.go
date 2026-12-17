@@ -1,6 +1,65 @@
 package defense
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
+
+func TestIsJailMissingRecognizesFail2banMessages(t *testing.T) {
+	for _, msg := range []string{
+		"Sorry but the jail 'yingzhao-monitor-sshd' does not exist",
+		"ERROR ... not found",
+		"jail is not running",
+	} {
+		if !isJailMissing(msg) {
+			t.Fatalf("isJailMissing(%q) = false, want true", msg)
+		}
+	}
+	if isJailMissing("Failed to access socket path") {
+		t.Fatal("isJailMissing should not treat socket failure as missing jail")
+	}
+}
+
+func TestUnbanAllToleratesMissingJail(t *testing.T) {
+	orig := runFail2ban
+	defer func() { runFail2ban = orig }()
+	var calls [][]string
+	runFail2ban = func(args ...string) ([]byte, error) {
+		calls = append(calls, args)
+		return []byte("Sorry but the jail 'yingzhao-monitor-sshd' does not exist"), errors.New("exit status 255")
+	}
+	if err := unbanAll(jailName); err != nil {
+		t.Fatalf("unbanAll() = %v, want nil for missing jail", err)
+	}
+	if len(calls) != 1 || calls[0][0] != "status" {
+		t.Fatalf("unexpected fail2ban-client calls: %#v", calls)
+	}
+}
+
+func TestUnbanAllUnbansListedIPs(t *testing.T) {
+	orig := runFail2ban
+	defer func() { runFail2ban = orig }()
+	var calls [][]string
+	runFail2ban = func(args ...string) ([]byte, error) {
+		calls = append(calls, args)
+		if len(args) >= 2 && args[0] == "status" {
+			return []byte("Status for the jail: yingzhao-monitor-sshd\n|- Banned IP list: 192.0.2.1 2001:db8::1"), nil
+		}
+		return []byte("OK"), nil
+	}
+	if err := unbanAll(jailName); err != nil {
+		t.Fatalf("unbanAll() = %v, want nil", err)
+	}
+	if len(calls) != 3 {
+		t.Fatalf("want status + 2 unbanip calls, got %#v", calls)
+	}
+	if calls[1][0] != "set" || calls[1][2] != "unbanip" || calls[1][3] != "192.0.2.1" {
+		t.Fatalf("unexpected unban call: %#v", calls[1])
+	}
+	if calls[2][3] != "2001:db8::1" {
+		t.Fatalf("unexpected unban call: %#v", calls[2])
+	}
+}
 
 func TestParseBannedIPs(t *testing.T) {
 	got := parseBannedIPs(`Status for the jail: yingzhao-monitor-sshd

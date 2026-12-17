@@ -216,18 +216,20 @@ func (m *Manager) Disable() (string, error) {
 	if _, err := os.Stat(managedMarkPath); err != nil {
 		return "", fmt.Errorf("未检测到由 yingzhao 托管的防护配置，跳过停用")
 	}
-	if out, err := exec.Command("fail2ban-client", "stop", jailName).CombinedOutput(); err != nil && !strings.Contains(strings.ToLower(string(out)), "not found") {
-		return "", fmt.Errorf("停止 jail 失败: %s", strings.TrimSpace(string(out)))
-	}
-	if err := unbanAll(jailName); err != nil && !strings.Contains(strings.ToLower(err.Error()), "not found") {
+	// 必须先解封再停止 jail：jail 停止后 fail2ban-client status 会报 jail 不存在，
+	// 导致封禁记录无法清理且后续配置删除被中断。
+	if err := unbanAll(jailName); err != nil {
 		return "", fmt.Errorf("清理封禁失败: %w", err)
+	}
+	if out, err := runFail2ban("stop", jailName); err != nil && !isJailMissing(string(out)) {
+		return "", fmt.Errorf("停止 jail 失败: %s", strings.TrimSpace(string(out)))
 	}
 	for _, path := range []string{jailConfPath, actionConfPath, legacyActionConfPath, firewallActionPath} {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return "", fmt.Errorf("删除托管配置 %s 失败: %w", path, err)
 		}
 	}
-	if out, err := exec.Command("fail2ban-client", "reload").CombinedOutput(); err != nil {
+	if out, err := runFail2ban("reload"); err != nil {
 		return "", fmt.Errorf("重载 fail2ban 失败: %s", strings.TrimSpace(string(out)))
 	}
 	if err := os.Remove(managedMarkPath); err != nil && !os.IsNotExist(err) {
@@ -709,15 +711,32 @@ func appendValidIPs(dst []string, values []string) []string {
 	return dst
 }
 
+// runFail2ban 执行 fail2ban-client 并返回合并后的输出，便于测试时注入替身。
+var runFail2ban = func(args ...string) ([]byte, error) {
+	return exec.Command("fail2ban-client", args...).CombinedOutput()
+}
+
+// isJailMissing 判断 fail2ban-client 输出是否表示目标 jail 不存在或未运行。
+func isJailMissing(msg string) bool {
+	s := strings.ToLower(msg)
+	return strings.Contains(s, "does not exist") ||
+		strings.Contains(s, "not found") ||
+		strings.Contains(s, "not running")
+}
+
 // unbanAll 解除 jail 当前所有封禁（停用前清理）。
+// jail 不存在或未运行时视为无需清理，返回 nil，避免中断停用流程。
 func unbanAll(jail string) error {
-	out, err := exec.Command("fail2ban-client", "status", jail).Output()
+	out, err := runFail2ban("status", jail)
 	if err != nil {
-		return err
+		if isJailMissing(string(out)) {
+			return nil
+		}
+		return fmt.Errorf("查询 jail 状态失败: %s (%v)", strings.TrimSpace(string(out)), err)
 	}
 	for _, ip := range parseBannedIPs(string(out)) {
-		if _, err := exec.Command("fail2ban-client", "set", jail, "unbanip", ip).CombinedOutput(); err != nil {
-			return fmt.Errorf("解除 IP %s 封禁失败: %w", ip, err)
+		if out2, err := runFail2ban("set", jail, "unbanip", ip); err != nil {
+			return fmt.Errorf("解除 IP %s 封禁失败: %s (%v)", ip, strings.TrimSpace(string(out2)), err)
 		}
 	}
 	return nil
