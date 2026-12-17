@@ -39,6 +39,6 @@ GOOS=linux GOARCH=amd64 go build \
 }
 ```
 
-3. 在 Server 的「系统升级」页上传并应用该包：Server 把二进制放到 `<agentBinDir>/agent/linux/<arch>/agent`，并写入 `<agentBinDir>/agent/VERSION` 为组件版本（未填 `version` 时取升级包版本）；仅含 Agent 组件的包不会重启 Server。
+3. 在 Server 的「版本升级 → Agent 升级」页签上传并应用该包（Server 升级页签当前为后期再做占位）：Server 把二进制放到 `<agentBinDir>/agent/linux/<arch>/agent`，并写入 `<agentBinDir>/agent/VERSION` 为组件版本（未填 `version` 时取升级包版本）；仅含 Agent 组件的包不会重启 Server。
 4. 主机列表会以节点上报版本与 `agent/VERSION` 比较显示更新红点，点击单机「升级」或「批量升级」下发：Server 按 CDN 二进制 SHA256 下发 `upgrade` 指令，Agent 从 `/bin/linux/<arch>/agent` 下载并校验 SHA256（启用 Agent 认证时同时校验 HMAC 签名），原子替换自身并重启，上报的新摘要与目标一致即判定完成。
 5. 手动发布（不走升级包）时，除替换二进制外也必须同步写入 `<agentBinDir>/agent/VERSION`，否则主机列表不会提示新版本。
